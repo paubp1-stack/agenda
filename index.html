@@ -508,6 +508,9 @@ body.is-dragging{cursor:grabbing;user-select:none}
 .tl-t{font-weight:600;display:flex;gap:6px;align-items:center;color:color-mix(in srgb,var(--c) 35%,var(--ink));overflow-wrap:anywhere}
 .tl-t .i{width:14px;height:14px}
 .tl-m{font-size:12.5px;color:var(--ink-2);margin-top:2px}
+.trip{font-size:12.5px;margin-top:3px;color:var(--ink-2);font-variant-numeric:tabular-nums}
+.trip b{color:var(--ink);font-weight:600}
+.trip.now b{color:var(--accent)}
 .tl-row.past{opacity:.5}
 .tl-row.is-now .tl-card{background:color-mix(in srgb,var(--c) 24%,var(--surface));box-shadow:0 0 0 2px color-mix(in srgb,var(--c) 45%,transparent)}
 .tl-prog{height:4px;border-radius:2px;background:color-mix(in srgb,var(--c) 25%,transparent);margin-top:8px;overflow:hidden}
@@ -982,6 +985,32 @@ function newTask(fields){
   put('task',t);return t;
 }
 
+/* ================= departure time with traffic (Google Maps via Edge Function travel-time) ================= */
+const TRIP_WIN=3*3600000,TRIP_TTL=5*60000;
+let TRIP={},tripBusy=false,tripGeo=null;
+try{tripGeo=JSON.parse(localStorage.getItem('agenda-geo')||'null')}catch(e){}
+function tripTargets(){const now=Date.now(),t=today();return occs(t,t).filter(o=>o.type!=='task'&&o.location&&String(o.location).trim()&&tsOf(o.date,o.start)>now&&tsOf(o.date,o.start)-now<=TRIP_WIN).slice(0,5)}
+function getGeo(){return new Promise(res=>{if(!navigator.geolocation)return res(tripGeo);navigator.geolocation.getCurrentPosition(p=>{tripGeo={lat:p.coords.latitude,lng:p.coords.longitude,at:Date.now()};try{localStorage.setItem('agenda-geo',JSON.stringify(tripGeo))}catch(e){}res(tripGeo)},()=>res(tripGeo),{enableHighAccuracy:false,maximumAge:120000,timeout:10000})})}
+async function refreshTrips(){
+  if(!SB||!USER||tripBusy||document.hidden||st.route!=='avui')return;
+  const now=Date.now(),list=tripTargets().filter(o=>{const x=TRIP[o.key];return !x||x.dest!==o.location||now-x.at>TRIP_TTL});
+  if(!list.length)return;
+  tripBusy=true;
+  try{
+    const g=await getGeo();if(!g)return;
+    const {data,error}=await SB.functions.invoke('travel-time',{body:{origin:{lat:g.lat,lng:g.lng},destinations:list.map(o=>({key:o.key,address:String(o.location)}))}});
+    if(error)throw error;
+    for(const r of (data&&data.results)||[]){const o=list.find(x=>x.key===r.key);if(!o)continue;TRIP[o.key]=r.ok?{dest:o.location,at:now,min:Math.ceil(r.seconds/60)}:{dest:o.location,at:now,err:true}}
+    scheduleRender();
+  }catch(e){}finally{tripBusy=false}
+}
+function tripLine(o){
+  const x=TRIP[o.key];if(!x||x.err||x.dest!==o.location)return '';
+  const st0=tsOf(o.date,o.start);if(st0<=Date.now()||st0-Date.now()>TRIP_WIN)return '';
+  const leave=o.start-x.min,late=leave<=nowMin();
+  return `<div class="trip ${late?'now':''}">${late?'<b>Surt ara</b>':`Surt a les <b>${fromMin(Math.max(0,leave))}</b>`} · ${durTxt(x.min)} amb trànsit</div>`;
+}
+
 /* ================= reminders & notifications ================= */
 let fired={};try{fired=JSON.parse(localStorage.getItem('agenda-fired')||'{}')}catch(e){}
 const saveFired=()=>{try{localStorage.setItem('agenda-fired',JSON.stringify(fired))}catch(e){}};
@@ -1216,7 +1245,7 @@ function vDash(){
   const cur=todays.find(o=>o.start<=nm&&o.end>nm&&!(o.type==='task'&&o.done));
   const nxt=todays.find(o=>o.start>nm&&!(o.type==='task'&&o.done));
   const frees=freeSlots(t);const freeMin=frees.reduce((a,[x,y])=>a+y-x,0);
-  const cell=(lbl,o,empty)=>`<div><div class="lbl">${lbl}</div>${o?`<div class="tt"><i class="dot" style="--c:${cat(o.cat).color}"></i>${esc(o.title)}</div><div class="mt">${fromMin(o.start)}–${fromMin(o.end)}${o.location?' · '+esc(o.location):''}</div>`:`<div class="mt" style="margin-top:6px">${empty}</div>`}</div>`;
+  const cell=(lbl,o,empty)=>`<div><div class="lbl">${lbl}</div>${o?`<div class="tt"><i class="dot" style="--c:${cat(o.cat).color}"></i>${esc(o.title)}</div><div class="mt">${fromMin(o.start)}–${fromMin(o.end)}${o.location?' · '+esc(o.location):''}</div>${tripLine(o)}`:`<div class="mt" style="margin-top:6px">${empty}</div>`}</div>`;
   // upcoming
   const now=Date.now();
   const up=occs(t,addDays(t,7)).filter(o=>tsOf(o.date,o.end)>now&&!(o.type==='task'&&o.done)).slice(0,7);
@@ -1256,7 +1285,7 @@ function vDash(){
       </section>
       <section class="panel">
         <div class="sec-h"><h3>Pròximes activitats</h3><span class="sp"></span><a class="btn-s" href="#calendari">Calendari</a></div>
-        <div class="agenda-list">${up.map(o=>`<div class="al-row" data-open-occ="${o.key}"><div class="al-when"><b>${fromMin(o.start)}</b>${fmtRel(o.date)}</div><div><div class="al-t"><i class="dot" style="--c:${cat(o.cat).color}"></i>${esc(o.title)}</div><div class="al-m">${fromMin(o.start)}–${fromMin(o.end)}${o.location?' · '+esc(o.location):''}${o.type==='task'?' · Tasca':''}</div></div></div>`).join('')||'<div class="empty">No hi ha res programat els pròxims dies.</div>'}</div>
+        <div class="agenda-list">${up.map(o=>`<div class="al-row" data-open-occ="${o.key}"><div class="al-when"><b>${fromMin(o.start)}</b>${fmtRel(o.date)}</div><div><div class="al-t"><i class="dot" style="--c:${cat(o.cat).color}"></i>${esc(o.title)}</div><div class="al-m">${fromMin(o.start)}–${fromMin(o.end)}${o.location?' · '+esc(o.location):''}${o.type==='task'?' · Tasca':''}</div>${tripLine(o)}</div></div>`).join('')||'<div class="empty">No hi ha res programat els pròxims dies.</div>'}</div>
       </section>
       <section class="panel">
         <div class="sec-h"><h3>Recordatoris</h3><span class="sp"></span><a class="btn-s" href="#ajustos">Notificacions</a></div>
@@ -1359,7 +1388,7 @@ function vDashM(){
     tl+=`<div class="tl-row ${past?'past':''} ${isNow?'is-now':''}" data-open-occ="${esc(o.key)}">
       <div class="tl-time"><b>${fromMin(o.start)}</b><span>${fromMin(o.end)}</span></div>
       <div class="tl-card" style="--c:${col}"><div class="tl-t">${o.type==='task'?I.check:o.type==='ext'?I.link:''}${esc(o.title)}</div>
-      <div class="tl-m">${[o.location,durTxt(o.end-o.start),o.type==='task'?'Tasca':''].filter(Boolean).map(esc).join(' · ')}</div>
+      <div class="tl-m">${[o.location,durTxt(o.end-o.start),o.type==='task'?'Tasca':''].filter(Boolean).map(esc).join(' · ')}</div>${tripLine(o)}
       ${isNow?`<div class="tl-prog"><i style="width:${Math.round((nm-o.start)/(o.end-o.start)*100)}%"></i></div>`:''}</div></div>`;
     if(isNow&&!nowDone)nowDone=true;
     prevEnd=Math.max(prevEnd,o.end);
@@ -2274,6 +2303,8 @@ window.addEventListener('online',()=>{syncState='connecting';renderSync();pull()
 window.addEventListener('offline',()=>{syncState='slow';renderSync()});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&USER){pull();pullExt();flushSoon()}});
 setInterval(tickReminders,15000);setTimeout(tickReminders,2500);
+setInterval(refreshTrips,60000);setTimeout(refreshTrips,4000);
+window.addEventListener('hashchange',()=>setTimeout(refreshTrips,300));document.addEventListener('visibilitychange',()=>{if(!document.hidden)setTimeout(refreshTrips,1500)});
 setInterval(()=>{if(!MR().classList.contains('open'))scheduleRender()},60000);
 </script>
 </body>

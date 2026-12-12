@@ -511,6 +511,8 @@ body.is-dragging{cursor:grabbing;user-select:none}
 .trip{font-size:12.5px;margin-top:3px;color:var(--ink-2);font-variant-numeric:tabular-nums}
 .trip b{color:var(--ink);font-weight:600}
 .trip.now b{color:var(--accent)}
+.trip .waze{color:var(--accent);font-weight:600;text-decoration:none;margin-left:6px;white-space:nowrap}
+.trip .waze:hover{text-decoration:underline}
 .tl-row.past{opacity:.5}
 .tl-row.is-now .tl-card{background:color-mix(in srgb,var(--c) 24%,var(--surface));box-shadow:0 0 0 2px color-mix(in srgb,var(--c) 45%,transparent)}
 .tl-prog{height:4px;border-radius:2px;background:color-mix(in srgb,var(--c) 25%,transparent);margin-top:8px;overflow:hidden}
@@ -1005,10 +1007,13 @@ async function refreshTrips(){
   }catch(e){}finally{tripBusy=false}
 }
 function tripLine(o){
-  const x=TRIP[o.key];if(!x||x.err||x.dest!==o.location)return '';
+  if(!o.location||!String(o.location).trim())return '';
   const st0=tsOf(o.date,o.start);if(st0<=Date.now()||st0-Date.now()>TRIP_WIN)return '';
+  const waze=`<a class="waze" data-waze href="https://waze.com/ul?q=${encodeURIComponent(String(o.location))}&navigate=yes" target="_blank" rel="noopener">Obre a Waze</a>`;
+  const x=TRIP[o.key];
+  if(!x||x.err||x.dest!==o.location)return `<div class="trip">${waze}</div>`;
   const leave=o.start-x.min,late=leave<=nowMin();
-  return `<div class="trip ${late?'now':''}">${late?'<b>Surt ara</b>':`Surt a les <b>${fromMin(Math.max(0,leave))}</b>`} · ${durTxt(x.min)} amb trànsit</div>`;
+  return `<div class="trip ${late?'now':''}">${late?'<b>Surt ara</b>':`Surt a les <b>${fromMin(Math.max(0,leave))}</b>`} · ${durTxt(x.min)} amb trànsit ${waze}</div>`;
 }
 
 /* ================= reminders & notifications ================= */
@@ -2192,6 +2197,7 @@ document.addEventListener('click',e=>{
   const exv=t.closest('.ev[data-type=ext]');if(exv){openExt(exv.dataset.key);return}
   const fe=t.closest('[data-feed-edit]');if(fe){openFeed(fe.dataset.feedEdit);return}
   const fs=t.closest('[data-feed-sync]');if(fs){syncFeedNow(fs.dataset.feedSync);return}
+  if(t.closest('[data-waze]'))return;
   const oo=t.closest('[data-open-occ]');if(oo){e.stopPropagation();openOcc(oo.dataset.openOcc);return}
   const cv=t.closest('[data-calview]');if(cv){st.calView=cv.dataset.calview;saveUi();render();return}
   const gd=t.closest('[data-goto-day]');if(gd){st.calDate=gd.dataset.gotoDay;if(st.calView==='month'||st.route!=='calendari')st.calView='day';if(st.route!=='calendari')go('calendari');else render();return}
